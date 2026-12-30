@@ -264,7 +264,7 @@ namespace RingAlarm
             var parser = new JavaScriptSerializer { RecursionLimit = 32 };
             try
             {
-                using (var input = new StreamReader(Console.OpenStandardInput(), Utf8, false))
+                using (var input = new StreamReader(Console.OpenStandardInput(), Utf8, true))
                 {
                     var line = new StringBuilder();
                     int ch;
