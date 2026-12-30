@@ -6,8 +6,9 @@ A Windows x64 tray alarm clock with a local MCP server. The portable build uses 
 
 1. Extract the zip into a permanent folder or use the project’s `dist` directory. Keep `RingAlarm.exe` and `RingAlarm.Mcp.exe` together. For a native Blood build also keep `ring.dll` there.
 2. Open **RingAlarm.exe**. Select **Add alarm**, set a time and repeat pattern, check the preview and save. Existing alarms have Edit and On/Off controls. Edit also offers Delete.
-3. In **Settings**, choose the alert window, sound or both. If headphones are your Windows default, select the separate output for the physical speakers, such as **Speakers (Realtek(R) Audio)**. Test it with headphones connected at a comfortable volume. The test lasts two seconds. Save the setting.
-4. Optionally enable **Start in the system tray when I sign in**. Closing the window keeps the app running. Click the tray icon to reopen it. Right-click for quick actions, sound-only controls or Quit.
+3. In **Settings**, choose the alert window, sound or both. If headphones are your Windows default, select the separate output for the physical speakers, such as **Speakers (Realtek(R) Audio)**. Test it with headphones connected at a comfortable volume. The test lasts up to five seconds. Save the setting.
+4. To change the alarm sound, pick one of the built-in sounds in **Settings** or select **Browse…** for your own file (MP3, WAV, M4A, AAC, WMA or FLAC, up to 100 MB). It applies to all alarms and loops until you respond. Ring Alarm keeps its own copy, so you can move or delete the original. If the copy cannot be played, the classic beep plays instead.
+5. Optionally enable **Start in the system tray when I sign in**. Closing the window keeps the app running. Click the tray icon to reopen it. Right-click for quick actions, sound-only controls or Quit.
 
 Windows default follows your current output and can route alarms to headphones. Fallback to the default when a selected device disappears is optional and starts off. Some wired jacks physically disable internal speakers. Ring Alarm needs an independently available output and respects Windows mute and volume settings.
 

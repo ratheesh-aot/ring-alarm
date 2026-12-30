@@ -10,6 +10,7 @@ namespace RingAlarm
     // never waits for a driver to start, stop, or recover after a disconnect.
     internal sealed class AlarmAudio : IDisposable
     {
+        public const int PreviewTime = 5000;
         private int generation;
 
         public static Dictionary<string, string> Devices()
@@ -63,14 +64,15 @@ namespace RingAlarm
         public void Stop() { Interlocked.Increment(ref generation); }
         public void Dispose() { Stop(); }
 
-        public void Play(string endpointId, bool fallback, bool preview, Action<string> warning)
+        public void Play(string endpointId, bool fallback, string tone, string file,
+            bool preview, Action<string> warning)
         {
             int ticket = Interlocked.Increment(ref generation);
             Thread worker = new Thread(delegate()
             {
-                var clock = Stopwatch.StartNew();
+                var clock = new Stopwatch();
                 Func<bool> active = () => Volatile.Read(ref generation) == ticket &&
-                    (!preview || clock.ElapsedMilliseconds < 2000);
+                    (!preview || clock.ElapsedMilliseconds < PreviewTime);
                 string previous = null;
                 Action<string> report = message =>
                 {
@@ -79,9 +81,12 @@ namespace RingAlarm
                     try { warning(message); }
                     catch (InvalidOperationException) { /* Window has closed. */ }
                 };
+                string notice;
+                short[] clip = Sounds.Load(tone, file, active, out notice);
+                clock.Start(); // Decoding does not count toward a preview.
                 while (active())
                 {
-                    try { Render(endpointId, fallback, active, report); }
+                    try { Render(endpointId, fallback, clip, notice, active, report); }
                     catch (Exception ex)
                     {
                         report("Cannot play alarm. Check the selected output (" +
@@ -122,7 +127,8 @@ namespace RingAlarm
             return current;
         }
 
-        private static void Render(string id, bool fallback, Func<bool> active, Action<string> report)
+        private static void Render(string id, bool fallback, short[] clip, string notice,
+            Func<bool> active, Action<string> report)
         {
             IDeviceEnumerator enumerator = null;
             IDevice device = null;
@@ -188,7 +194,7 @@ namespace RingAlarm
                         volume.GetMasterVolumeLevelScalar(out level);
                         session.GetMute(out appMute);
                         session.GetMasterVolume(out appLevel);
-                        string status = redirected ? "Speakers unavailable. Using Windows default. " : "";
+                        string status = notice + (redirected ? "Speakers unavailable. Using Windows default. " : "");
                         if (mute != 0 || appMute != 0 || level <= 0 || appLevel <= 0)
                             status += "Alarm audio is muted or at zero volume.";
                         report(status.Trim());
@@ -199,10 +205,10 @@ namespace RingAlarm
                     int frames = capacity - padding;
                     if (frames > 0)
                     {
-                        for (int i = 0; i < frames; ++i)
+                        for (int i = 0; i < frames * 2; ++i)
                         {
-                            samples[2 * i] = samples[2 * i + 1] = Pulse[cursor++];
-                            if (cursor == Pulse.Length) cursor = 0;
+                            samples[i] = clip[cursor++];
+                            if (cursor == clip.Length) cursor = 0;
                         }
                         IntPtr destination;
                         renderer.GetBuffer(frames, out destination);
@@ -225,22 +231,7 @@ namespace RingAlarm
             }
         }
 
-        private const int Rate = 48000;
-        private static readonly short[] Pulse = MakePulse();
-
-        // Two short beeps with a gentle attack and release, then a pause.
-        private static short[] MakePulse()
-        {
-            short[] wave = new short[Rate * 3 / 2];
-            for (int i = 0; i < Rate / 4; ++i)
-            {
-                double t = (double)i / Rate;
-                double envelope = Math.Min(1, Math.Min(t, .25 - t) / .015);
-                wave[i] = wave[i + Rate * 2 / 5] =
-                    (short)(9500 * envelope * Math.Sin(2 * Math.PI * 880 * t));
-            }
-            return wave;
-        }
+        private const int Rate = Sounds.Rate;
 
         private static void Release(object value)
         {

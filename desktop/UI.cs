@@ -144,7 +144,7 @@ namespace RingAlarm
         readonly Label heading, details, output, warning;
         readonly Button preview;
         readonly Timer ticker = new Timer { Interval = 10000 };
-        readonly Timer stop = new Timer { Interval = 2100 };
+        readonly Timer stop = new Timer { Interval = AlarmAudio.PreviewTime + 100 };
 
         public MainWindow(IController controller) : base(controller, "Ring Alarm", 660, 538)
         {
@@ -165,7 +165,7 @@ namespace RingAlarm
                 if (stop.Enabled) EndPreview();
                 else
                 {
-                    app.Preview(app.Options.Endpoint, app.Options.Fallback);
+                    app.Preview(app.Options);
                     preview.Text = "Stop sound";
                     stop.Start();
                 }
@@ -437,17 +437,18 @@ namespace RingAlarm
     internal sealed class SettingsWindow : AlarmForm
     {
         readonly CheckBox startup, visual, sound, fallback, ai;
-        readonly ComboBox device;
+        readonly ComboBox device, tone;
         readonly List<string> ids = new List<string>();
-        readonly Button test;
-        readonly Timer timer = new Timer { Interval = 2100 };
+        readonly Button test, browse;
+        string soundFile, soundName;
+        readonly Timer timer = new Timer { Interval = AlarmAudio.PreviewTime + 100 };
         readonly Label note;
         CheckBox Option(string text, bool value, int y)
         {
             return Put(new CheckBox { Text = text, Checked = value, Cursor = Cursors.Hand }, 24, y, 458, 29);
         }
 
-        public SettingsWindow(IController controller) : base(controller, "Settings", 510, 564)
+        public SettingsWindow(IController controller) : base(controller, "Settings", 510, 642)
         {
             var options = app.Options;
             StartPosition = FormStartPosition.CenterParent;
@@ -457,8 +458,19 @@ namespace RingAlarm
             Caption("Alerts", 21, 90, 400, 28, 12, true, Teal);
             visual = Option("Show an on-screen alert", options.Visual, 120);
             sound = Option("Play a sound", options.Sound, 150);
+            Caption("Sound", 21, 182, 336, 22, 9, false, Soft);
+            tone = Put(new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList,
+                DropDownWidth = U(470), AccessibleName = "Alarm sound" }, 24, 206, 336, 32);
+            foreach (var item in Sounds.BuiltIn) tone.Items.Add(item.Value);
+            soundFile = options.SoundFile ?? "";
+            soundName = options.SoundName ?? "";
+            if (soundFile != "") tone.Items.Add("Custom · " + soundName);
+            tone.SelectedIndex = options.Tone == Sounds.Custom && soundFile != "" ? Sounds.BuiltIn.Length :
+                Math.Max(0, Array.FindIndex(Sounds.BuiltIn, item => item.Key == options.Tone));
+            browse = ActionButton("Browse…", 370, 200, 116, 36, Browse);
+            Caption("Play through", 21, 244, 336, 22, 9, false, Soft);
             device = Put(new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList,
-                DropDownWidth = U(470) }, 24, 190, 336, 32);
+                DropDownWidth = U(470) }, 24, 268, 336, 32);
             ids.Add("");
             device.Items.Add("Windows default");
             try
@@ -478,22 +490,23 @@ namespace RingAlarm
             }
             device.SelectedIndex = Math.Max(0, ids.IndexOf(options.Endpoint));
             device.AccessibleName = "Sound output";
-            test = ActionButton("Test sound", 370, 184, 116, 36, TestSound);
+            test = ActionButton("Test sound", 370, 262, 116, 36, TestSound);
             timer.Tick += delegate { EndPreview(); };
-            fallback = Option("Use Windows default if the selected output is unavailable", options.Fallback, 229);
+            fallback = Option("Use Windows default if the selected output is unavailable", options.Fallback, 307);
             Caption("Windows default may play through headphones. Choose your speakers and test with headphones connected.",
-                21, 258, 467, 47, 10, false, Soft);
-            Caption("Local AI access", 21, 316, 460, 28, 12, true, Teal);
-            ai = Option("Allow local agents to create and read alarms via MCP", options.Ai, 345);
+                21, 336, 467, 47, 10, false, Soft);
+            Caption("Local AI access", 21, 394, 460, 28, 12, true, Teal);
+            ai = Option("Allow local agents to create and read alarms via MCP", options.Ai, 423);
             var command = Put(new TextBox { Text = "\"" + app.McpPath + "\"", ReadOnly = true,
-                AccessibleName = "MCP server command" }, 24, 386, 336, 30);
-            ActionButton("Copy", 370, 380, 116, 36, () => Clipboard.SetText(command.Text));
+                AccessibleName = "MCP server command" }, 24, 464, 336, 30);
+            ActionButton("Copy", 370, 458, 116, 36, () => Clipboard.SetText(command.Text));
             Caption("Last connection   ·   " + (String.IsNullOrEmpty(app.LastConnection) ? "None" : app.LastConnection),
-                21, 420, 469, 28, 9, false, Soft);
-            note = Caption("", 21, 450, 469, 46, 9, true, Rust);
-            CancelButton = ActionButton("Cancel", 275, 503, 95, 38, Close);
-            AcceptButton = ActionButton("Save", 380, 503, 106, 38, Commit, true);
+                21, 498, 469, 28, 9, false, Soft);
+            note = Caption("", 21, 528, 469, 46, 9, true, Rust);
+            CancelButton = ActionButton("Cancel", 275, 581, 95, 38, Close);
+            AcceptButton = ActionButton("Save", 380, 581, 106, 38, Commit, true);
             device.SelectedIndexChanged += delegate { Sync(); };
+            tone.SelectedIndexChanged += delegate { Sync(); };
             sound.CheckedChanged += delegate { Sync(); };
             visual.CheckedChanged += delegate { Sync(); };
             Sync();
@@ -502,15 +515,37 @@ namespace RingAlarm
         void Sync()
         {
             if (timer.Enabled) EndPreview();
-            device.Enabled = test.Enabled = sound.Checked;
+            device.Enabled = tone.Enabled = browse.Enabled = test.Enabled = sound.Checked;
             fallback.Enabled = sound.Checked && device.SelectedIndex != 0;
             note.Text = !sound.Checked && !visual.Checked ? "Enable at least one alert." : app.Warning;
+        }
+
+        string Tone()
+        {
+            return tone.SelectedIndex < Sounds.BuiltIn.Length ? Sounds.BuiltIn[tone.SelectedIndex].Key : Sounds.Custom;
+        }
+
+        void Browse()
+        {
+            using (var dialog = new OpenFileDialog { Title = "Choose an alarm sound", Filter = Sounds.Filter })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                UseWaitCursor = true;
+                Cursor.Current = Cursors.WaitCursor;
+                try { Sounds.Check(dialog.FileName); }
+                finally { UseWaitCursor = false; Cursor.Current = Cursors.Default; }
+                soundFile = dialog.FileName;
+                soundName = System.IO.Path.GetFileName(dialog.FileName);
+            }
+            if (tone.Items.Count > Sounds.BuiltIn.Length) tone.Items.RemoveAt(Sounds.BuiltIn.Length);
+            tone.Items.Add("Custom · " + soundName);
+            tone.SelectedIndex = Sounds.BuiltIn.Length;
         }
 
         void TestSound()
         {
             if (timer.Enabled) { EndPreview(); return; }
-            app.Preview(ids[device.SelectedIndex], false);
+            app.Preview(new Settings { Endpoint = ids[device.SelectedIndex], Tone = Tone(), SoundFile = soundFile });
             test.Text = "Stop sound";
             timer.Start();
         }
@@ -535,6 +570,7 @@ namespace RingAlarm
             if (!sound.Checked && !visual.Checked) { Sync(); return; }
             app.SaveSettings(new Settings {
                 Startup = startup.Checked, Visual = visual.Checked, Sound = sound.Checked, Ai = ai.Checked,
+                Tone = Tone(), SoundFile = soundFile, SoundName = soundName,
                 Fallback = fallback.Enabled && fallback.Checked, Endpoint = ids[device.SelectedIndex],
                 EndpointName = ids[device.SelectedIndex] == app.Options.Endpoint ?
                     app.Options.EndpointName : device.Text

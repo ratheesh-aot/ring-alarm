@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 process.chdir(__dirname);
@@ -12,7 +13,8 @@ function run(exe, args, options={}) {
     if (result.status !== 0) throw Error(exe+' exited with '+result.status);
 }
 const cache = path.resolve('.build');
-const env = {...process.env, BLOOD_CACHE_DIR:path.join(cache,'cache'), LOCALAPPDATA:cache};
+// Blood rejects a cache directory inside a Git checkout.
+const env = {...process.env, BLOOD_CACHE_DIR:process.env.BLOOD_CACHE_DIR || path.join(os.tmpdir(),'ring-alarm-blood-cache'), LOCALAPPDATA:cache};
 const share = path.join(process.env.LOCALAPPDATA,'Programs/Blood/share/blood');
 if(!env.BLOOD_STD_STORE && fs.existsSync(share)) {
     const store = fs.readdirSync(share).find(x=>x.startsWith('std-store-0.0.26-'));

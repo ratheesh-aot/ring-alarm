@@ -11,6 +11,7 @@ namespace RingAlarm
     internal sealed partial class Controller : IController, IDisposable
     {
         readonly Store store;
+        readonly string folder;
         Snapshot state;
         readonly AlarmAudio audio = new AlarmAudio();
         readonly Timer clock = new Timer();
@@ -54,6 +55,7 @@ namespace RingAlarm
 
         public Controller(string folder, bool hidden)
         {
+            this.folder = Path.GetFullPath(folder);
             store = new Store(folder);
             state = store.Load();
             zone = state.Zone ?? zone;
@@ -70,7 +72,7 @@ namespace RingAlarm
             active = new ToolStripMenuItem("Ringing");
             menu.Items.Add(active);
             menu.Items.Add("Test sound", null, delegate {
-                try { Preview(Options.Endpoint, Options.Fallback); }
+                try { Preview(Options); }
                 catch (Exception ex) { MessageBox.Show(ex.Message, "Ring Alarm"); }
             });
             menu.Items.Add("Settings", null, delegate { ShowMain(); main.ShowSettings(); });
@@ -120,12 +122,13 @@ namespace RingAlarm
         {
             var ringing = Ringing;
             bool has = ringing.Count != 0;
-            string route = has && Options.Sound ? Options.Endpoint + "/" + Options.Fallback : null;
+            string route = has && Options.Sound ?
+                String.Join("/", Options.Endpoint, Options.Fallback, Options.Tone, Options.SoundFile) : null;
             if (currentRoute != route)
             {
                 currentRoute = route;
                 if (route == null) StopAudio();
-                else Play(Options.Endpoint, Options.Fallback, false);
+                else Play(Options, false);
             }
             active.Visible = has;
             var old = active.DropDownItems.Cast<ToolStripItem>().ToArray();
@@ -277,23 +280,59 @@ namespace RingAlarm
         public void SaveSettings(Settings s)
         {
             if (!s.Sound && !s.Visual) throw new ArgumentException("Enable sound or visual alerts.");
+            if (s.Tone == Sounds.Custom && !File.Exists(s.SoundFile))
+                throw new ArgumentException("The custom sound file is missing. Browse for it again or choose another sound.");
             bool previous = Options.Startup;
+            string old = Options.SoundFile, added = Import(s, old);
             var next = store.Copy(state);
             next.Options = s;
-            if (s.Startup != previous) Startup(s.Startup);
-            try { Commit(next); }
-            catch { if (s.Startup != previous) Startup(previous); throw; }
+            try
+            {
+                if (s.Startup != previous) Startup(s.Startup);
+                Commit(next);
+            }
+            catch
+            {
+                Remove(added);
+                if (s.Startup != previous) Startup(previous);
+                throw;
+            }
+            if (s.SoundFile != old) Remove(old);
         }
-        public void Preview(string endpoint, bool fallback)
+
+        // Keep a private copy so moving or deleting the original cannot break an alarm.
+        string Import(Settings s, string old)
+        {
+            if (String.IsNullOrEmpty(s.SoundFile) || s.SoundFile == old) return null;
+            string copy = Path.Combine(folder, "sound-" + Guid.NewGuid().ToString("N") + Path.GetExtension(s.SoundFile));
+            try
+            {
+                File.Copy(s.SoundFile, copy);
+                File.SetAttributes(copy, FileAttributes.Normal);
+            }
+            catch { Remove(copy); throw; }
+            s.SoundFile = copy;
+            return copy;
+        }
+        void Remove(string sound)
+        {
+            // Only delete copies made by Import.
+            if (String.IsNullOrEmpty(sound) || Path.GetDirectoryName(sound) != folder ||
+                !Path.GetFileName(sound).StartsWith("sound-", StringComparison.Ordinal)) return;
+            try { File.Delete(sound); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        public void Preview(Settings s)
         {
             if (Ringing.Count != 0) throw new InvalidOperationException("Dismiss the ringing alarm before testing.");
-            Play(endpoint, fallback, true);
+            Play(s, true);
         }
-        void Play(string endpoint, bool fallback, bool preview)
+        void Play(Settings s, bool preview)
         {
             int token = ++generation;
             audioWarning = "";
-            audio.Play(endpoint, fallback, preview, warning => Post(() => {
+            audio.Play(s.Endpoint, s.Fallback, s.Tone, s.SoundFile, preview, warning => Post(() => {
                 if (token != generation || warning == audioWarning) return;
                 audioWarning = warning;
                 if (warning != "") tray.ShowBalloonTip(4000, "Ring Alarm", warning, ToolTipIcon.Warning);

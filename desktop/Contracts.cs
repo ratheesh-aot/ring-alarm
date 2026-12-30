@@ -26,7 +26,10 @@ namespace RingAlarm
         public bool Ai { get; set; }
         public string Endpoint { get; set; }
         public string EndpointName { get; set; }
-        public Settings() { Visual = Sound = Ai = true; Endpoint = EndpointName = ""; }
+        public string Tone { get; set; }
+        public string SoundFile { get; set; }
+        public string SoundName { get; set; }
+        public Settings() { Visual = Sound = Ai = true; Endpoint = EndpointName = Tone = SoundFile = SoundName = ""; }
     }
 
     internal interface IController
@@ -44,7 +47,7 @@ namespace RingAlarm
         void Delete(string id);
         void SetEnabled(string id, bool enabled);
         void SaveSettings(Settings s);
-        void Preview(string endpoint, bool fallback);
+        void Preview(Settings s);
         void StopPreview();
         void Snooze(string id);
         void Dismiss(string id);

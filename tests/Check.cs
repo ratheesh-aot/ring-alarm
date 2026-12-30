@@ -60,6 +60,69 @@ namespace RingAlarm
                 return read.Result;
             }
         }
+        // One second of a 24-bit, 44.1 kHz mono tone, so decoding must convert everything.
+        static void WriteWave(string file, double level)
+        {
+            using (var w = new BinaryWriter(File.Create(file)))
+            {
+                int bytes = 44100 * 3;
+                w.Write("RIFF".ToCharArray()); w.Write(36 + bytes); w.Write("WAVEfmt ".ToCharArray());
+                w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(44100); w.Write(bytes);
+                w.Write((short)3); w.Write((short)24); w.Write("data".ToCharArray()); w.Write(bytes);
+                for (int i = 0; i < 44100; i++)
+                {
+                    int s = (int)(level * 8388607 * Math.Sin(2 * Math.PI * 440 * i / 44100));
+                    w.Write((byte)s); w.Write((byte)(s >> 8)); w.Write((byte)(s >> 16));
+                }
+            }
+        }
+        static bool Rejects(Action action)
+        {
+            try { action(); return false; }
+            catch (Exception) { return true; }
+        }
+        static void CheckSounds(string folder)
+        {
+            string notice;
+            foreach (var item in Sounds.BuiltIn)
+            {
+                var clip = Sounds.Load(item.Key, "", () => true, out notice);
+                if (notice != "" || clip.Length % 2 != 0 || clip.Max(s => (int)s) < 5000) throw new Exception("Sound " + item.Value);
+            }
+            Assert(Sounds.BuiltIn.Length == 5,"built-in sounds");
+            string source = Path.Combine(folder,"my tone.wav"), other = Path.Combine(folder,"other.wav"), bad = Path.Combine(folder,"bad.mp3");
+            WriteWave(source,.5);
+            WriteWave(other,0);
+            File.WriteAllText(bad,"not audio");
+            Sounds.Check(source);
+            var decoded = Sounds.Load(Sounds.Custom,source,() => true,out notice);
+            Assert(notice == "" && Math.Abs(decoded.Length - 96000) < 2000 && Math.Abs(decoded.Max(s => (int)s) - 16384) < 700,
+                "decode and resample custom sound");
+            Assert(Rejects(() => Sounds.Check(bad)) && Rejects(() => Sounds.Check(other)),"reject damaged and silent files");
+            Assert(Sounds.Load(Sounds.Custom,bad,() => true,out notice).Length > 0 && notice != "" &&
+                Sounds.Load(Sounds.Custom,folder + "/gone.wav",() => true,out notice).Length > 0 && notice != "","fall back to classic beep");
+
+            string home = Path.Combine(folder,"sounds");
+            string saved;
+            using (var app = new Controller(home,true))
+            {
+                Func<string,Settings> custom = file => new Settings { Startup = app.Options.Startup,
+                    Tone = Sounds.Custom, SoundFile = file, SoundName = Path.GetFileName(file) };
+                app.SaveSettings(custom(source));
+                string first = app.Options.SoundFile;
+                Assert(first != source && File.Exists(first) && File.Exists(source),"private copy of custom sound");
+                app.SaveSettings(custom(source));
+                saved = app.Options.SoundFile;
+                Assert(saved != first && File.Exists(saved) && !File.Exists(first) && File.Exists(source),"replace old copy only");
+                Assert(Rejects(() => app.SaveSettings(custom(folder + "/gone.wav"))) && app.Options.SoundFile == saved && File.Exists(saved),
+                    "keep sound after failed change");
+                using (var f = new SettingsWindow(app)) Render(f,"settings-sound");
+            }
+            File.Delete(source);
+            using (var app = new Controller(home,true))
+                Assert(app.Options.Tone == Sounds.Custom && app.Options.SoundName == "my tone.wav" && File.Exists(app.Options.SoundFile),
+                    "custom sound survives restart and deleted original");
+        }
         [STAThread]
         public static int Main()
         {
@@ -91,6 +154,7 @@ namespace RingAlarm
             var initial = new Snapshot();
             initial.Options.Sound = false;
             store.Save(initial);
+            CheckSounds(folder);
             string id;
             using (var app = new Controller(folder,true))
             {
